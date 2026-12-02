@@ -13,10 +13,6 @@ namespace ICU4N.Globalization
         /// </summary>
         internal static class DotNetLocaleHelper
         {
-            // Local properties for LazyInitializer
-            private static bool calendarsInitialized;
-            private static object calendarsSyncLock = new object();
-
             /*
              *  Java
              * 6 locales.  When an ICU locale matches <minumum base> with
@@ -121,7 +117,13 @@ namespace ICU4N.Globalization
 
             internal static void EnsureInitialized()
             {
-                LazyInitializer.EnsureInitialized(ref IcuNonGregorianDefaultCalendars, ref calendarsInitialized, ref calendarsSyncLock, LoadNonGregorianDefaultCalendars);
+                // ICU4N: The calendars are loaded without a lock. Loading them calls back into CultureInfoExtensions.ToUCultureInfo()
+                // through UCultureInfo.CurrentCulture, and the static constructor of CultureInfoExtensions calls this method. If a lock
+                // were held during the load, a thread running that static constructor could wait for the lock while the thread holding
+                // the lock waits for the same static constructor to finish. The runtime resolves cycles between type initializers,
+                // but it cannot see a lock held inside one, so both threads would block forever. Without a lock, threads that race
+                // to initialize may each load the calendars, and the first result to be published is kept.
+                LazyInitializer.EnsureInitialized(ref IcuNonGregorianDefaultCalendars, LoadNonGregorianDefaultCalendars);
             }
 
 
@@ -173,7 +175,7 @@ namespace ICU4N.Globalization
                 // Calendar is only specified in the locale string if it differs from the ICU default value.
                 // ***********************************************************************************************************************************
 
-                if (calendarsInitialized)
+                if (IcuNonGregorianDefaultCalendars != null)
                 {
                     // Calander formatting info
                     // The user may have set CultureInfo.DateTimeFormat.Calendar explicitly, in which
@@ -337,11 +339,12 @@ namespace ICU4N.Globalization
                 // This method is called during static initialization recursively to load the list of calendars.
                 // During this stage we don't care about the current culture's calendar, as we are loading the default directly
                 // from resources. Once initialized, then we can move on to the real lookup.
-                if (!calendarsInitialized)
+                var calendars = IcuNonGregorianDefaultCalendars;
+                if (calendars is null)
                     return string.Empty; // Use the .NET calendar explicitly, whatever that may be
 
                 // Use gregorian calendar if the name doesn't exist in the database
-                return IcuNonGregorianDefaultCalendars.TryGetValue(baseName, out string result) ? result : "gregorian";
+                return calendars.TryGetValue(baseName, out string result) ? result : "gregorian";
             }
 
 
